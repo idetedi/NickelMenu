@@ -62,21 +62,24 @@ nm_config_file_t *nm_config_files() {
 
         struct stat statbuf;
         if (!fn || stat(fn, &statbuf)) {
-            while (cfs) {
-                nm_config_file_t *tmp = cfs->next;
-                free(cfs);
-                cfs = tmp;
+            nm_config_files_free(cfs);
+            if (fn) {
+                NM_ERR_SET("could not stat %s/%s", NM_CONFIG_DIR, de->d_name);
+            } else {
+                NM_ERR_SET("could not build full path for config file");
             }
-            if (!fn)
-                NM_ERR_RET(NULL, "could not build full path for config file");
             free(fn);
-            NM_ERR_RET(NULL, "could not stat %s/%s", NM_CONFIG_DIR, de->d_name);
+            for (int j = i; j < n; j++)
+                free(nl[j]);
+            free(nl);
+            return NULL;
         }
 
         // skip it if it isn't a file
         if (de->d_type != DT_REG && !S_ISREG(statbuf.st_mode)) {
             NM_LOG("config: skipping %s because not a regular file", fn);
             free(fn);
+            free(de);
             continue;
         }
 
@@ -137,6 +140,7 @@ int nm_config_files_update(nm_config_file_t **files) {
 void nm_config_files_free(nm_config_file_t *files) {
     while (files) {
         nm_config_file_t *tmp = files->next;
+        free(files->path);
         free(files);
         files = tmp;
     }
@@ -241,7 +245,7 @@ nm_config_t *nm_config_parse(nm_config_file_t *files) {
         if (cfgfile)                    \
             fclose(cfgfile);            \
         free(line);                     \
-        nm_config_free(state.cfg_c);    \
+        nm_config_free(state.cfg_s);    \
         return NULL;                    \
     } while (0)
 
@@ -337,6 +341,10 @@ nm_config_t *nm_config_parse(nm_config_file_t *files) {
         fclose(cfgfile);
         cfgfile = NULL;
     }
+
+    // the line buffer is reused for every file, so it's only freed here (or by RETERR)
+    free(line);
+    line = NULL;
 
     if (!state.cfg_c) {
         if ((ret = nm_config_parse__append_item(&state, &(nm_menu_item_t){
