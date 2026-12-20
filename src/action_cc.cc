@@ -1073,6 +1073,9 @@ NM_ACTION_(nickel_screenshot) {
         NM_ERR_RET(nullptr, "unknown nickel_screenshot action '%s'", arg);
 
     QObject* app = nullptr;
+#if NM_QT_MAJOR >= 6
+    // Firmware 5+ routes key events through TactileButtonFilter, which
+    // dereferences the receiver, so a real widget is required there.
     QWidget* receiver = QApplication::focusWidget();
     if (!receiver)
         receiver = QApplication::activeWindow();
@@ -1086,6 +1089,11 @@ NM_ACTION_(nickel_screenshot) {
         }
     }
     NM_CHECK(nullptr, receiver, "could not find a widget to receive the screenshot key");
+#else
+    // Firmware 4 handles the power key without a receiver. Passing the focused
+    // widget would also deliver Escape to it, which can close open dialogs.
+    QWidget* receiver = nullptr;
+#endif
 
     #define vtable_ptr(x) *reinterpret_cast<void**&>(x)
     #define vtable_target(x) reinterpret_cast<void*>(reinterpret_cast<uintptr_t>(x)+8)
@@ -1149,7 +1157,6 @@ NM_ACTION_(nickel_screenshot) {
 #endif
             QKeyEvent press(QEvent::KeyPress, key, Qt::NoModifier);
             QKeyEvent release(QEvent::KeyRelease, key, Qt::NoModifier);
-            // Firmware 5 routes key events through TactileButtonFilter, which dereferences the receiver.
             AppNotify(app, receiver, &press);
             AppNotify(app, receiver, &release);
 
