@@ -98,6 +98,40 @@ Device* get_Device_getCurrentDevice() {
     return dev;
 }
 
+// Nickel does not publish the size of Settings, and it is not a QObject, so
+// there is no Qt6 metatype to read it from. Qt5 keeps upstream's estimate.
+// On Qt6, reserve much more than the estimate and fill it with a pattern
+// first: if the constructor writes past the estimate, the object is larger
+// than expected and is not used. The large buffer keeps that check itself
+// from corrupting the stack.
+#define NM_SETTINGS_SIZE 128
+#if NM_QT_MAJOR >= 6
+#define NM_SETTINGS_STORAGE 1024
+#define NM_SETTINGS_CANARY 0xA5
+#else
+#define NM_SETTINGS_STORAGE NM_SETTINGS_SIZE
+#endif
+
+static void nm_settings_storage_prepare(void *storage) {
+#if NM_QT_MAJOR >= 6
+    memset(storage, NM_SETTINGS_CANARY, NM_SETTINGS_STORAGE);
+#else
+    (void)storage;
+#endif
+}
+
+static bool nm_settings_storage_fits(const void *storage) {
+#if NM_QT_MAJOR >= 6
+    const unsigned char *bytes = static_cast<const unsigned char*>(storage);
+    for (size_t i = NM_SETTINGS_SIZE; i < NM_SETTINGS_STORAGE; ++i)
+        if (bytes[i] != NM_SETTINGS_CANARY)
+            return false;
+#else
+    (void)storage;
+#endif
+    return true;
+}
+
 SettingsSymbols prepare_Settings_symbols() {
     SettingsSymbols symbols{};
 
@@ -295,7 +329,8 @@ NM_ACTION_(nickel_setting) {
 
     Device *dev = get_Device_getCurrentDevice();
     NM_CHECK(nullptr, dev, "current Device unavailable");
-    Settings *settings = alloca(128); // Qt6 checks the Settings implementation before using this storage.
+    Settings *settings = alloca(NM_SETTINGS_STORAGE);
+    nm_settings_storage_prepare(settings);
     if (Settings_Settings)
         Settings_Settings(settings, dev, false);
     else if (Settings_SettingsLegacy)
@@ -303,6 +338,7 @@ NM_ACTION_(nickel_setting) {
     // Compatibility errors after construction must still release Settings resources.
     auto destroySettings = [Settings_SettingsD](Settings *value) { Settings_SettingsD(value); };
     std::unique_ptr<Settings, decltype(destroySettings)> settingsLifetime(settings, destroySettings);
+    NM_CHECK(nullptr, nm_settings_storage_fits(settings), "Settings is larger than the %d bytes NickelMenu expects", NM_SETTINGS_SIZE);
 
     // to cast the generic Settings into its subclass FeatureSettings, the
     // vtable pointer at the beginning needs to be replaced with the target
@@ -779,7 +815,8 @@ NM_ACTION_(nickel_orientation) {
     auto Settings_SettingsLegacy = settings_syms.Settings_SettingsLegacy;
     auto Settings_SettingsD = settings_syms.Settings_SettingsD;
 
-    Settings *settings = alloca(128); // Qt6 checks the Settings implementation before using this storage.
+    Settings *settings = alloca(NM_SETTINGS_STORAGE);
+    nm_settings_storage_prepare(settings);
     if (Settings_Settings)
         Settings_Settings(settings, dev, false);
     else if (Settings_SettingsLegacy)
@@ -787,6 +824,7 @@ NM_ACTION_(nickel_orientation) {
     // Compatibility errors after construction must still release Settings resources.
     auto destroySettings = [Settings_SettingsD](Settings *value) { Settings_SettingsD(value); };
     std::unique_ptr<Settings, decltype(destroySettings)> settingsLifetime(settings, destroySettings);
+    NM_CHECK(nullptr, nm_settings_storage_fits(settings), "Settings is larger than the %d bytes NickelMenu expects", NM_SETTINGS_SIZE);
 
     #define vtable_ptr(x) *reinterpret_cast<void**&>(x)
     #define vtable_target(x) reinterpret_cast<void*>(reinterpret_cast<uintptr_t>(x)+8)
@@ -1109,7 +1147,8 @@ NM_ACTION_(nickel_screenshot) {
 
     Device *dev = get_Device_getCurrentDevice();
     NM_CHECK(nullptr, dev, "current Device unavailable");
-    Settings *settings = alloca(128); // Qt6 checks the Settings implementation before using this storage.
+    Settings *settings = alloca(NM_SETTINGS_STORAGE);
+    nm_settings_storage_prepare(settings);
     if (Settings_Settings)
         Settings_Settings(settings, dev, false);
     else if (Settings_SettingsLegacy)
@@ -1117,6 +1156,7 @@ NM_ACTION_(nickel_screenshot) {
     // Compatibility errors after construction must still release Settings resources.
     auto destroySettings = [Settings_SettingsD](Settings *value) { Settings_SettingsD(value); };
     std::unique_ptr<Settings, decltype(destroySettings)> settingsLifetime(settings, destroySettings);
+    NM_CHECK(nullptr, nm_settings_storage_fits(settings), "Settings is larger than the %d bytes NickelMenu expects", NM_SETTINGS_SIZE);
 
     QVariant v1;
 
