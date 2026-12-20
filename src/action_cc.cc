@@ -537,13 +537,15 @@ NM_ACTION_(nickel_extras) {
 
 NM_ACTION_(nickel_browser) {
     bool modal;
-    QUrl *url;
-    QString *css;
+    // Owned here until they are handed to the browser, so that every error
+    // return below frees them.
+    std::unique_ptr<QUrl> url;
+    std::unique_ptr<QString> css;
 
     if (!arg || !*arg) {
         modal = false;
-        url = new QUrl();
-        css = new QString("");
+        url.reset(new QUrl());
+        css.reset(new QString(""));
     } else {
         QString tmp = QString::fromUtf8(arg).trimmed();
 
@@ -555,18 +557,18 @@ NM_ACTION_(nickel_browser) {
         }
 
         if (tmp.contains(' ')) {
-            css = new QString(tmp.section(' ', 1).trimmed());
-            url = new QUrl(tmp.section(' ', 0, 0).trimmed(), QUrl::ParsingMode::StrictMode);
+            css.reset(new QString(tmp.section(' ', 1).trimmed()));
+            url.reset(new QUrl(tmp.section(' ', 0, 0).trimmed(), QUrl::ParsingMode::StrictMode));
             if (!url->isValid() || url->isRelative())
                 NM_ERR_RET(nullptr, "invalid url '%s' (argument: '%s') (note: if your url has spaces, they need to be escaped)", qPrintable(tmp.section(' ', 0, 0)), arg);
         } else if (tmp.length()) {
-            url = new QUrl(tmp, QUrl::ParsingMode::StrictMode);
-            css = new QString("");
+            url.reset(new QUrl(tmp, QUrl::ParsingMode::StrictMode));
+            css.reset(new QString(""));
             if (!url->isValid() || url->isRelative())
                 NM_ERR_RET(nullptr, "invalid url '%s' (argument: '%s') (note: if your url has spaces, they need to be escaped)", qPrintable(tmp.section(' ', 0, 0)), arg);
         } else {
-            url = new QUrl();
-            css = new QString("");
+            url.reset(new QUrl());
+            css.reset(new QString(""));
         }
     }
 
@@ -601,10 +603,13 @@ NM_ACTION_(nickel_browser) {
         NM_CHECK(nullptr, bwm, "could not get shared browser workflow manager pointer");
     }
 
+    // From here on, the browser may still use them after this action returns.
+    QUrl *url_p = url.release();
+    QString *css_p = css.release();
     if (BrowserWorkflowManager_openBrowser)
-        BrowserWorkflowManager_openBrowser(bwm, modal, url, css);
+        BrowserWorkflowManager_openBrowser(bwm, modal, url_p, css_p);
     else
-        BrowserWorkflowManager_openBrowserQt6(bwm, modal, url, css, false);
+        BrowserWorkflowManager_openBrowserQt6(bwm, modal, url_p, css_p, false);
 
     return nm_action_result_silent();
 }
