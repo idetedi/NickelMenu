@@ -62,6 +62,11 @@ typedef struct {
     size_t count;
     kfmon_watch_node_t *head;
     kfmon_watch_node_t *tail;
+    // Reply bytes received but not parsed yet (an incomplete last line), NUL-terminated
+    char *pending;
+    size_t pending_len;
+    // Whether any part of the reply has been received
+    bool received;
 } kfmon_watch_list_t;
 
 // Used as the reply handler in our polling loops.
