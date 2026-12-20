@@ -343,6 +343,23 @@ static int wait_for_replies(int data_fd, int timeout, size_t attempts, ipc_handl
                 status = KFMON_IPC_EPIPE;
                 break;
             }
+
+            // Socket error (e.g., ECONNRESET): poll would keep reporting it, so bail out
+            if (pfd.revents & POLLERR) {
+                status = KFMON_IPC_EPIPE;
+                break;
+            }
+
+            // Invalid fd: poll would keep reporting it, so bail out
+            if (pfd.revents & POLLNVAL) {
+                errno = EBADF;
+                status = KFMON_IPC_POLL_FAILURE;
+                break;
+            }
+
+            // Spurious wakeup with no actionable event: count it as an attempt,
+            // so we can never spin forever.
+            retry++;
         }
 
         if (poll_num == 0) {
