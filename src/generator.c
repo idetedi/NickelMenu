@@ -29,24 +29,36 @@ nm_menu_item_t **nm_generator_do(nm_generator_t *gen, size_t *sz_out) {
             NM_LOG("generator: bug: items should be null on error");
 
         NM_LOG("generator: generator error (%s) (%s), replacing with error item: %s", gen->desc, gen->arg, err);
-        sz = 1;
-        items = calloc(sz, sizeof(nm_menu_item_t*));
-        items[0] = calloc(1, sizeof(nm_menu_item_t));
         // loc will be set below
-        items[0]->lbl = strdup("Generator error");
-        items[0]->action = calloc(1, sizeof(nm_menu_action_t));
-        items[0]->action->act = NM_ACTION(dbg_msg);
-        asprintf(&items[0]->action->arg, "%s: %s", gen->desc, err);
-        items[0]->action->on_failure = true;
-        items[0]->action->on_success = true;
+        char *msg;
+        if (asprintf(&msg, "%s: %s", gen->desc, err) == -1)
+            msg = NULL;
+        sz = 1;
+        items = msg ? calloc(sz, sizeof(nm_menu_item_t*)) : NULL;
+        if (items && !(items[0] = nm_menu_item_new("Generator error", NM_ACTION(dbg_msg), msg))) {
+            free(items);
+            items = NULL;
+        }
+        free(msg);
+        if (!items) {
+            NM_LOG("generator: could not allocate memory for the error item, keeping the previous items and retrying next time");
+            gen->time = (struct timespec){0, 0};
+            *sz_out = 0;
+            return NULL;
+        }
     }
 
     if (!err && !items && (old.tv_sec != gen->time.tv_sec || old.tv_nsec != gen->time.tv_nsec)) {
         // The generator now has no items, so the previous ones must be removed.
         // A NULL result would mean "unchanged", so return an empty array instead.
         NM_LOG("generator: no items generated, replacing previous items with nothing");
+        nm_menu_item_t **empty = calloc(1, sizeof(nm_menu_item_t*));
+        if (!empty) {
+            NM_LOG("generator: could not allocate memory, keeping the previous items and retrying next time");
+            gen->time = old;
+        }
         *sz_out = 0;
-        return calloc(1, sizeof(nm_menu_item_t*));
+        return empty;
     }
 
     if (items) {

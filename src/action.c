@@ -9,6 +9,10 @@
 
 nm_action_result_t *nm_action_result_silent() {
     nm_action_result_t *res = calloc(1, sizeof(nm_action_result_t));
+    if (!res) {
+        nm_err_set("could not allocate memory for the action result");
+        return NULL;
+    }
     res->type = NM_ACTION_RESULT_TYPE_SILENT;
     return res;
 }
@@ -16,12 +20,20 @@ nm_action_result_t *nm_action_result_silent() {
 #define _nm_action_result_fmt(_fn, _typ)                                 \
     nm_action_result_t *nm_action_result_##_fn(const char *fmt, ...) {   \
         nm_action_result_t *res = calloc(1, sizeof(nm_action_result_t)); \
+        if (!res) {                                                      \
+            nm_err_set("could not allocate memory for the action result"); \
+            return NULL;                                                 \
+        }                                                                \
         res->type = _typ;                                                \
         va_list v;                                                       \
         va_start(v, fmt);                                                \
-        if (vasprintf(&res->msg, fmt, v) == -1)                          \
-            res->msg = strdup("error");                                  \
+        int r = vasprintf(&res->msg, fmt, v);                            \
         va_end(v);                                                       \
+        if (r == -1) {                                                   \
+            free(res);                                                   \
+            nm_err_set("could not allocate memory for the action result"); \
+            return NULL;                                                 \
+        }                                                                \
         return res;                                                      \
     }
 

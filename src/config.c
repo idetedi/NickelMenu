@@ -83,13 +83,22 @@ nm_config_file_t *nm_config_files() {
             continue;
         }
 
-        if (cfc) {
-            cfc->next = calloc(1, sizeof(nm_config_file_t));
-            cfc = cfc->next;
-        } else {
-            cfs = calloc(1, sizeof(nm_config_file_t));
-            cfc = cfs;
+        nm_config_file_t *cfn = calloc(1, sizeof(nm_config_file_t));
+        if (!cfn) {
+            nm_config_files_free(cfs);
+            NM_ERR_SET("could not allocate memory for config file list");
+            free(fn);
+            for (int j = i; j < n; j++)
+                free(nl[j]);
+            free(nl);
+            return NULL;
         }
+
+        if (cfc)
+            cfc->next = cfn;
+        else
+            cfs = cfn;
+        cfc = cfn;
 
         cfc->path = fn;
         cfc->mtime = statbuf.st_mtim;
@@ -735,6 +744,22 @@ bool nm_config_generate(nm_config_t *cfg, bool force_update) {
                 continue;
             }
 
+            // allocate the config nodes first, so the previous items are
+            // only removed once the new ones are sure to be added
+            nm_config_t **nodes = sz ? calloc(sz, sizeof(nm_config_t*)) : NULL;
+            bool alloc_ok = !sz || nodes;
+            for (size_t i = 0; alloc_ok && i < sz; i++)
+                alloc_ok = (nodes[i] = calloc(1, sizeof(nm_config_t))) != NULL;
+            if (!alloc_ok) {
+                NM_LOG("config: ... could not allocate memory for the generated items, keeping the previous ones and retrying next time");
+                for (size_t i = 0; nodes && i < sz; i++)
+                    free(nodes[i]);
+                free(nodes);
+                nm_menu_items_free(items, sz);
+                cur->value.generator->time = (struct timespec){0, 0}; // so it runs again next time
+                continue;
+            }
+
             NM_LOG("config: ... %zu items generated, removing previously generated items and replacing with new ones", sz);
 
             changed = true;
@@ -749,13 +774,14 @@ bool nm_config_generate(nm_config_t *cfg, bool force_update) {
 
             // add the new ones
             for (ssize_t i = sz-1; i >= 0; i--) {
-                nm_config_t *tmp = calloc(1, sizeof(nm_config_t));
+                nm_config_t *tmp = nodes[i];
                 tmp->type = NM_CONFIG_TYPE_MENU_ITEM;
                 tmp->value.menu_item = items[i];
                 tmp->generated = true;
                 tmp->next = cur->next;
                 cur->next = tmp;
             }
+            free(nodes);
             free(items);
         }
     }
@@ -822,24 +848,56 @@ const char *nm_config_experimental(nm_config_t *cfg, const char *key) {
     return NULL;
 }
 
+nm_menu_item_t *nm_menu_item_new(const char *lbl, nm_action_fn_t act, const char *arg) {
+    nm_menu_item_t *it = calloc(1, sizeof(nm_menu_item_t));
+    if (!it)
+        return NULL;
+
+    it->lbl    = strdup(lbl ? lbl : "");
+    it->action = calloc(1, sizeof(nm_menu_action_t));
+    if (it->action)
+        it->action->arg = strdup(arg ? arg : "");
+
+    if (!it->lbl || !it->action || !it->action->arg) {
+        nm_menu_item_free(it);
+        return NULL;
+    }
+
+    it->action->act        = act;
+    it->action->on_success = true;
+    it->action->on_failure = true;
+    return it;
+}
+
+void nm_menu_item_free(nm_menu_item_t *it) {
+    if (!it)
+        return;
+    free(it->lbl);
+    nm_menu_action_t *cur = it->action;
+    while (cur) {
+        nm_menu_action_t *tmp = cur;
+        cur = cur->next;
+        free(tmp->arg);
+        free(tmp);
+    }
+    free(it);
+}
+
+void nm_menu_items_free(nm_menu_item_t **items, size_t n) {
+    if (!items)
+        return;
+    for (size_t i = 0; i < n; i++)
+        nm_menu_item_free(items[i]);
+    free(items);
+}
+
 void nm_config_free(nm_config_t *cfg) {
     while (cfg) {
         nm_config_t *n = cfg->next;
 
         switch (cfg->type) {
         case NM_CONFIG_TYPE_MENU_ITEM:
-            free(cfg->value.menu_item->lbl);
-            if (cfg->value.menu_item->action) {
-                nm_menu_action_t *cur = cfg->value.menu_item->action;
-                nm_menu_action_t *tmp;
-                while (cur) {
-                    tmp = cur;
-                    cur = cur->next;
-                    free(tmp->arg);
-                    free(tmp);
-                }
-            }
-            free(cfg->value.menu_item);
+            nm_menu_item_free(cfg->value.menu_item);
             break;
         case NM_CONFIG_TYPE_GENERATOR:
             free(cfg->value.generator->arg);
@@ -876,13 +934,18 @@ const char *nm_global_config_experimental(const char *key) {
 }
 
 static void nm_global_config_replace(nm_config_t *cfg, const char *err) {
-    if (nm_global_menu_config_n)
-        nm_global_menu_config_n = 0;
-
     if (nm_global_menu_config_items) {
-        free(nm_global_menu_config_items);
+        // without a config, the items are the error items, which belong to
+        // nothing else; otherwise, they point into the config freed below
+        if (!nm_global_menu_config)
+            nm_menu_items_free(nm_global_menu_config_items, nm_global_menu_config_n);
+        else
+            free(nm_global_menu_config_items);
         nm_global_menu_config_items = NULL;
     }
+
+    if (nm_global_menu_config_n)
+        nm_global_menu_config_n = 0;
 
     if (nm_global_menu_config) {
         nm_config_free(nm_global_menu_config);
@@ -900,24 +963,21 @@ static void nm_global_config_replace(nm_config_t *cfg, const char *err) {
     }
 
     if (err) {
-        nm_global_menu_config_n        = 2;
-        nm_global_menu_config_items    = calloc(nm_global_menu_config_n, sizeof(nm_menu_item_t*));
-        nm_global_menu_config_items[0] = calloc(1, sizeof(nm_menu_item_t));
-        nm_global_menu_config_items[0]->loc = NM_MENU_LOCATION(main);
-        nm_global_menu_config_items[0]->lbl = strdup("Config Error");
-        nm_global_menu_config_items[0]->action = calloc(1, sizeof(nm_menu_action_t));
-        nm_global_menu_config_items[0]->action->arg = strdup(err);
-        nm_global_menu_config_items[0]->action->act = NM_ACTION(dbg_msg);
-        nm_global_menu_config_items[0]->action->on_failure = true;
-        nm_global_menu_config_items[0]->action->on_success = true;
-        nm_global_menu_config_items[1] = calloc(1, sizeof(nm_menu_item_t));
-        nm_global_menu_config_items[1]->loc = NM_MENU_LOCATION(main);
-        nm_global_menu_config_items[1]->lbl = strdup("Uninstall");
-        nm_global_menu_config_items[1]->action = calloc(1, sizeof(nm_menu_action_t));
-        nm_global_menu_config_items[1]->action->arg = strdup(err);
-        nm_global_menu_config_items[1]->action->act = NM_ACTION(uninstall);
-        nm_global_menu_config_items[1]->action->on_failure = true;
-        nm_global_menu_config_items[1]->action->on_success = true;
+        nm_menu_item_t **items = calloc(2, sizeof(nm_menu_item_t*));
+        if (items) {
+            items[0] = nm_menu_item_new("Config Error", NM_ACTION(dbg_msg), err);
+            items[1] = nm_menu_item_new("Uninstall", NM_ACTION(uninstall), err);
+        }
+        if (!items || !items[0] || !items[1]) {
+            NM_LOG("could not allocate memory for the config error items: %s", err);
+            if (items)
+                nm_menu_items_free(items, 2);
+            return; // nm_global_menu_config_items stays NULL
+        }
+        items[0]->loc = NM_MENU_LOCATION(main);
+        items[1]->loc = NM_MENU_LOCATION(main);
+        nm_global_menu_config_items = items;
+        nm_global_menu_config_n     = 2;
         return;
     }
 

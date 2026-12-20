@@ -943,6 +943,7 @@ NM_ACTION_(nickel_orientation) {
 
 NM_ACTION_(cmd_spawn) {
     char *tmp = strdup(arg); // strsep and strtrim will modify it
+    NM_CHECK(nullptr, tmp, "could not allocate memory for the argument");
     char *tmp1 = tmp; // so we can still free tmp later
     char *tmp2 = strtrim(strsep(&tmp1, ":")); // get the part before the : into tmp2, if any
 
