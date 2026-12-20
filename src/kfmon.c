@@ -24,9 +24,14 @@ inline void kfmon_teardown_list(kfmon_watch_list_t *list) {
         free(node);
         node = p;
     }
+    free(list->pending);
     // Don't leave dangling pointers
-    list->head = NULL;
-    list->tail = NULL;
+    list->head        = NULL;
+    list->tail        = NULL;
+    list->pending     = NULL;
+    list->pending_len = 0U;
+    list->count       = 0U;
+    list->received    = false;
 }
 
 // Allocate a single new node to the list
@@ -94,11 +99,50 @@ static int handle_reply(int data_fd, void *data __attribute__((unused))) {
     return KFMON_IPC_EAGAIN;
 }
 
+// Parse a single line of a 'list' reply and append it to the list
+static int parse_list_line(kfmon_watch_list_t *list, char *line) {
+    NM_LOG("Parsing reply line: `%s`", line);
+    // NOTE: Format is:
+    //       id:filename:label or id:filename for watches without a label
+    //       We don't care about id, as it potentially won't be stable across the full powercycle,
+    //       filename is what we pass verbatim to a kfmon action
+    //       label is our action's lbl (use filename if NULL)
+    char *watch_idx = strsep(&line, ":");
+    if (!watch_idx) {
+        return KFMON_IPC_LIST_PARSE_FAILURE;
+    }
+    char *filename = strsep(&line, ":");
+    if (!filename) {
+        return KFMON_IPC_LIST_PARSE_FAILURE;
+    }
+    // Final separator is optional, if it's not there, there's no label, use the filename instead.
+    char *label = strsep(&line, ":");
+
+    // Make room for a new node
+    if (kfmon_grow_list(list) != EXIT_SUCCESS) {
+        return KFMON_IPC_CALLOC_FAILURE;
+    }
+    // Use it
+    kfmon_watch_node_t *node = list->tail;
+
+    node->watch.idx      = (uint8_t) strtoul(watch_idx, NULL, 10);
+    node->watch.filename = strdup(filename);
+    node->watch.label    = label ? strdup(label) : strdup(filename);
+    if (!node->watch.filename || !node->watch.label) {
+        return KFMON_IPC_CALLOC_FAILURE;
+    }
+    return EXIT_SUCCESS;
+}
+
 // Handle replies from a 'list' command
+// NOTE: Replies may be split across multiple reads (and as such, multiple handle_list_reply calls),
+//       at any byte, including in the middle of a line. Bytes after the last complete line are kept
+//       in list->pending until the next read. KFMon terminates a list with a NUL byte.
 static int handle_list_reply(int data_fd, void *data) {
-    // Can't do it on the stack because of strsep
-    char *buf = NULL;
-    buf = calloc(PIPE_BUF, sizeof(*buf));
+    kfmon_watch_list_t *list = (kfmon_watch_list_t*) data;
+
+    // Read into a buffer with room for a terminating NUL, even if the read fills it.
+    char *buf = calloc(PIPE_BUF + 1U, sizeof(*buf));
     if (!buf) {
         return KFMON_IPC_CALLOC_FAILURE;
     }
@@ -121,78 +165,72 @@ static int handle_list_reply(int data_fd, void *data) {
     }
 
     // The only valid reply for list is... a list ;).
-    if (!strncmp(buf, "ERR_INVALID_CMD", 15)) {
-        status = KFMON_IPC_ERR_INVALID_CMD;
-        goto cleanup;
-    } else if ((!strncmp(buf, "WARN_", 5)) ||
-               (!strncmp(buf, "ERR_", 4)) ||
-               (!strncmp(buf, "OK", 2))) {
-        status = KFMON_IPC_UNKNOWN_REPLY;
-        goto cleanup;
+    // Only the start of the reply can be a status message.
+    if (!list->received) {
+        if (!strncmp(buf, "ERR_INVALID_CMD", 15)) {
+            status = KFMON_IPC_ERR_INVALID_CMD;
+            goto cleanup;
+        } else if ((!strncmp(buf, "WARN_", 5)) ||
+                   (!strncmp(buf, "ERR_", 4)) ||
+                   (!strncmp(buf, "OK", 2))) {
+            status = KFMON_IPC_UNKNOWN_REPLY;
+            goto cleanup;
+        }
+        list->received = true;
     }
 
-    // NOTE: Replies may be split across multiple reads (and as such, multiple handle_list_reply calls).
-    //       So the only way we can be sure that we're done (short of timing out after a while of no POLLIN revents,
-    //       which would be stupid), is to check that the final byte we've just read is a NUL,
-    //       as that's how KFMon terminates a list.
-    bool eot = false;
-    // NOTE: The parsing code later does its own take on this to detect the final line,
-    //       but this one should be authoritative, as strsep modifies the data.
-    if (buf[len - 1] == '\0') {
-        eot = true;
-    }
+    // The final byte of the list is a NUL. Check it before parsing, which modifies the data.
+    bool eot = buf[len - 1] == '\0';
 
     // Keep some minimal debug logging around, just in case...
     NM_LOG("Got a %zd bytes reply from KFMon (%s an EoT marker)", len, eot ? "with" : "*without*");
-    // Now that we're sure we didn't get a wonky reply from an unrelated command, parse the list
-    // NOTE: Format is:
-    //       id:filename:label or id:filename for watches without a label
-    //       We don't care about id, as it potentially won't be stable across the full powercycle,
-    //       filename is what we pass verbatim to a kfmon action
-    //       label is our action's lbl (use filename if NULL)
-    char *p = buf;
-    char *line = NULL;
-    // Break the reply line by line
-    while ((line = strsep(&p, "\n")) != NULL) {
-        // Then parse each line...
-        // If it's the final line, its only content is a single NUL
-        if (*line == '\0') {
-            // NOTE: This might also simply be the end of a single-line read,
-            //       in which case the NUL is thanks to calloc...
-            break;
-        }
-        NM_LOG("Parsing reply line: `%s`", line);
-        // NOTE: Simple syslog logging for now
-        char *watch_idx = strsep(&line, ":");
-        if (!watch_idx) {
-            status = KFMON_IPC_LIST_PARSE_FAILURE;
-            goto cleanup;
-        }
-        char *filename = strsep(&line, ":");
-        if (!filename) {
-            status = KFMON_IPC_LIST_PARSE_FAILURE;
-            goto cleanup;
-        }
-        // Final separator is optional, if it's not there, there's no label, use the filename instead.
-        char *label = strsep(&line, ":");
 
-        // Store that at the tail of the list
-        kfmon_watch_list_t *list = (kfmon_watch_list_t*) data;
-        // Make room for a new node
-        if (kfmon_grow_list(list) != EXIT_SUCCESS) {
-            status = KFMON_IPC_CALLOC_FAILURE;
-            goto cleanup;
-        }
-        // Use it
-        kfmon_watch_node_t *node = list->tail;
+    // Join this read with the incomplete line from the previous one.
+    // Anything after a NUL is not part of the list.
+    size_t chunk_len = strnlen(buf, (size_t) len);
+    char  *joined    = realloc(list->pending, list->pending_len + chunk_len + 1U);
+    if (!joined) {
+        status = KFMON_IPC_CALLOC_FAILURE;
+        goto cleanup;
+    }
+    memcpy(joined + list->pending_len, buf, chunk_len);
+    joined[list->pending_len + chunk_len] = '\0';
+    list->pending     = joined;
+    list->pending_len += chunk_len;
 
-        node->watch.idx = (uint8_t) strtoul(watch_idx, NULL, 10);
-        node->watch.filename = strdup(filename);
-        node->watch.label = label ? strdup(label) : strdup(filename);
+    // Parse every complete line
+    char *line = list->pending;
+    char *nl;
+    while ((nl = strchr(line, '\n')) != NULL) {
+        *nl = '\0';
+        if (*line != '\0') {
+            status = parse_list_line(list, line);
+            if (status != EXIT_SUCCESS) {
+                goto cleanup;
+            }
+        }
+        line = nl + 1;
     }
 
-    // Are we really done?
-    status = eot ? EXIT_SUCCESS : KFMON_IPC_EAGAIN;
+    if (eot) {
+        // The list is complete, so whatever is left is its last line.
+        if (*line != '\0') {
+            status = parse_list_line(list, line);
+            if (status != EXIT_SUCCESS) {
+                goto cleanup;
+            }
+        }
+        free(list->pending);
+        list->pending     = NULL;
+        list->pending_len = 0U;
+        status            = EXIT_SUCCESS;
+    } else {
+        // Keep the incomplete line for the next read.
+        size_t rest = strlen(line);
+        memmove(list->pending, line, rest + 1U);
+        list->pending_len = rest;
+        status            = KFMON_IPC_EAGAIN;
+    }
 
 cleanup:
     free(buf);
