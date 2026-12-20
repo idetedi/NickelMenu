@@ -41,8 +41,13 @@ nm_menu_item_t **nm_generator_do(nm_generator_t *gen, size_t *sz_out) {
         items[0]->action->on_success = true;
     }
 
-    if (!err && !items && (old.tv_sec != gen->time.tv_sec || old.tv_nsec != gen->time.tv_nsec))
-        NM_LOG("generator: bug: the time should have been updated if new items were returned");
+    if (!err && !items && (old.tv_sec != gen->time.tv_sec || old.tv_nsec != gen->time.tv_nsec)) {
+        // The generator now has no items, so the previous ones must be removed.
+        // A NULL result would mean "unchanged", so return an empty array instead.
+        NM_LOG("generator: no items generated, replacing previous items with nothing");
+        *sz_out = 0;
+        return calloc(1, sizeof(nm_menu_item_t*));
+    }
 
     if (items) {
         if (sz == (size_t)(-1))

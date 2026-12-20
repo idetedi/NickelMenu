@@ -12,8 +12,9 @@ extern "C" {
 // pointers to malloc'd nm_menu_item_t's, and write the number of items to
 // out_sz. The menu item locations must not be set. On error, nm_err must be
 // set, NULL must be returned, and sz_out is undefined. If no entries are
-// generated, NULL must be returned with sz_out set to 0. All strings should
-// also be malloc'd. On success, nm_err must be cleared.
+// generated, NULL must be returned with sz_out set to 0; update the time as
+// usual so previously generated items are removed. All strings should also be
+// malloc'd. On success, nm_err must be cleared.
 //
 // time_in_out will not be NULL, and contains zero or the last modification time
 // for the generator. If it is zero, the generator should generate the items as
@@ -38,7 +39,9 @@ typedef struct {
 // nm_generator_do runs a generator and returns the generated items, if any, or
 // an item which shows the error returned by the generator. If NULL is returned,
 // no items needed to be updated (set time to zero to force an update) (sz_out
-// is undefined).
+// is undefined). If the generator returned no items but updated the time, a
+// non-NULL array is returned with sz_out set to 0, so the caller replaces the
+// previous items with nothing; it must still be freed.
 nm_menu_item_t **nm_generator_do(nm_generator_t *gen, size_t *sz_out);
 
 #define NM_GENERATOR(name) nm_generator_##name
