@@ -454,6 +454,13 @@ extern "C" __attribute__((visibility("default"))) void _nm_menu_hook2(MainNavVie
 
         NickelTouchMenu_NickelTouchMenu(menu, nullptr, 3);
 
+        // only add separators between main menu items, so find the last one
+        // (the last item in the whole config may belong to another menu)
+        size_t last_i = items_n;
+        for (size_t i = 0; i < items_n; i++)
+            if (items[i]->loc == NM_MENU_LOCATION(main))
+                last_i = i;
+
         for (size_t i = 0; i < items_n; i++) {
             nm_menu_item_t *it = items[i];
             if (it->loc != NM_MENU_LOCATION(main))
@@ -486,7 +493,7 @@ extern "C" __attribute__((visibility("default"))) void _nm_menu_hook2(MainNavVie
 
             QWidget::connect(ac, &QAction::triggered, menu, &QMenu::hide);
 
-            if (i != items_n-1)
+            if (i != last_i)
                 menu->addSeparator();
 
             // shim so we don't need to deal with GestureReceiver directly like _ZN28AbstractNickelMenuController18createMenuTextItemEP5QMenuRK7QStringbbS4_ does
@@ -795,6 +802,14 @@ void _nm_menu_inject(void *nmc, QMenu *menu, nm_menu_location_t loc, int at) {
     // menu which we added the signal from still can be shown... (but
     // theoretically, it's possible)
 
+    // the separator after an item depends on whether it is the last one in
+    // this menu, so find the last item for this location (the last item in the
+    // whole config may belong to another menu)
+    size_t last_i = items_n;
+    for (size_t i = 0; i < items_n; i++)
+        if (items[i]->loc == loc)
+            last_i = i;
+
     for (size_t i = 0; i < items_n; i++) {
         nm_menu_item_t *it = items[i];
         if (it->loc != loc)
@@ -804,7 +819,7 @@ void _nm_menu_inject(void *nmc, QMenu *menu, nm_menu_location_t loc, int at) {
 
         MenuTextItem* item = AbstractNickelMenuController_createMenuTextItem(nmc, menu, QString::fromUtf8(it->lbl), false, false, "");
         if (!item) continue;
-        QAction* action = AbstractNickelMenuController_createAction_before(before, loc, i == items_n-1, nmc, menu, item, true, true, true);
+        QAction* action = AbstractNickelMenuController_createAction_before(before, loc, i == last_i, nmc, menu, item, true, true, true);
 
         if (!action) { item->deleteLater(); continue; }
         QObject::connect(action, &QAction::triggered, [it](bool){
