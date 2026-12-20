@@ -132,8 +132,11 @@ static bool nm_settings_storage_fits(const void *storage) {
     return true;
 }
 
+// On failure, nm_err names the missing symbol and an empty SettingsSymbols is
+// returned. On success, nm_err is cleared.
 SettingsSymbols prepare_Settings_symbols() {
     SettingsSymbols symbols{};
+    nm_err_set(NULL); // so the callers' check can't trip on an unrelated earlier error
 
     //libnickel 4.6 * _ZN8SettingsC2ERK6Deviceb _ZN8SettingsC2ERK6Device
     NM_ACT_SYM(symbols.Settings_Settings, "_ZN8SettingsC2ERK6Deviceb");
@@ -320,7 +323,7 @@ NM_ACTION_(nickel_setting) {
         NM_ERR_RET(nullptr, "unknown action '%s' for nickel_setting: expected 'toggle', 'enable', or 'disable'", arg1);
 
     SettingsSymbols settings_syms = prepare_Settings_symbols();
-    NM_CHECK(nullptr, !nm_err_peek(), "Settings ABI unavailable");
+    if (nm_err_peek()) return nullptr; // keep the error naming the missing symbol
     auto Settings_Settings = settings_syms.Settings_Settings;
     auto Settings_SettingsLegacy = settings_syms.Settings_SettingsLegacy;
     auto Settings_SettingsD = settings_syms.Settings_SettingsD;
@@ -810,7 +813,7 @@ NM_ACTION_(nickel_orientation) {
     NM_CHECK(nullptr, dev, "current Device unavailable");
 
     SettingsSymbols settings_syms = prepare_Settings_symbols();
-    NM_CHECK(nullptr, !nm_err_peek(), "Settings ABI unavailable");
+    if (nm_err_peek()) return nullptr; // keep the error naming the missing symbol
     auto Settings_Settings = settings_syms.Settings_Settings;
     auto Settings_SettingsLegacy = settings_syms.Settings_SettingsLegacy;
     auto Settings_SettingsD = settings_syms.Settings_SettingsD;
@@ -1138,7 +1141,7 @@ NM_ACTION_(nickel_screenshot) {
 
     // Prepare Settings symbols
     SettingsSymbols settings_syms = prepare_Settings_symbols();
-    NM_CHECK(nullptr, !nm_err_peek(), "Settings ABI unavailable");
+    if (nm_err_peek()) return nullptr; // keep the error naming the missing symbol
     auto Settings_Settings = settings_syms.Settings_Settings;
     auto Settings_SettingsLegacy = settings_syms.Settings_SettingsLegacy;
     auto Settings_SettingsD = settings_syms.Settings_SettingsD;
