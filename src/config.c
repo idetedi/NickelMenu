@@ -934,13 +934,18 @@ const char *nm_global_config_experimental(const char *key) {
 }
 
 static void nm_global_config_replace(nm_config_t *cfg, const char *err) {
-    if (nm_global_menu_config_n)
-        nm_global_menu_config_n = 0;
-
     if (nm_global_menu_config_items) {
-        free(nm_global_menu_config_items);
+        // without a config, the items are the error items, which belong to
+        // nothing else; otherwise, they point into the config freed below
+        if (!nm_global_menu_config)
+            nm_menu_items_free(nm_global_menu_config_items, nm_global_menu_config_n);
+        else
+            free(nm_global_menu_config_items);
         nm_global_menu_config_items = NULL;
     }
+
+    if (nm_global_menu_config_n)
+        nm_global_menu_config_n = 0;
 
     if (nm_global_menu_config) {
         nm_config_free(nm_global_menu_config);
