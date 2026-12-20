@@ -30,14 +30,14 @@ NM_GENERATOR_(_test) {
     }
 
     nm_menu_item_t **items = calloc(n, sizeof(nm_menu_item_t*));
+    NM_CHECK(NULL, items, "could not allocate memory for the items");
     for (size_t i = 0; i < (size_t)(n); i++) {
-        items[i] = calloc(1, sizeof(nm_menu_item_t));
-        items[i]->action = calloc(1, sizeof(nm_menu_action_t));
-        asprintf(&items[i]->lbl, "Generated %zu", i+1);
-        items[i]->action->act = NM_ACTION(dbg_msg);
-        items[i]->action->arg = strdup("Pressed");
-        items[i]->action->on_failure = true;
-        items[i]->action->on_success = true;
+        char lbl[32];
+        snprintf(lbl, sizeof(lbl), "Generated %zu", i+1);
+        if (!(items[i] = nm_menu_item_new(lbl, NM_ACTION(dbg_msg), "Pressed"))) {
+            nm_menu_items_free(items, i);
+            NM_ERR_RET(NULL, "could not allocate memory for the items");
+        }
     }
 
     clock_gettime(CLOCK_REALTIME, time_in_out); // note: any nonzero value would work, but this generator is for testing and as an example
@@ -71,14 +71,14 @@ NM_GENERATOR_(_test_time) {
 
     // note: you'd usually do the slower logic here
 
+    char lbl[32];
+    snprintf(lbl, sizeof(lbl), "%d:%02d:%02d", lt.tm_hour, lt.tm_min, lt.tm_sec);
     nm_menu_item_t **items = calloc(1, sizeof(nm_menu_item_t*));
-    items[0] = calloc(1, sizeof(nm_menu_item_t));
-    asprintf(&items[0]->lbl, "%d:%02d:%02d", lt.tm_hour, lt.tm_min, lt.tm_sec);
-    items[0]->action = calloc(1, sizeof(nm_menu_action_t));
-    items[0]->action->act = NM_ACTION(dbg_msg);
-    items[0]->action->arg = strdup("It worked!");
-    items[0]->action->on_failure = true;
-    items[0]->action->on_success = true;
+    NM_CHECK(NULL, items, "could not allocate memory for the items");
+    if (!(items[0] = nm_menu_item_new(lbl, NM_ACTION(dbg_msg), "It worked!"))) {
+        free(items);
+        NM_ERR_RET(NULL, "could not allocate memory for the items");
+    }
 
     time_in_out->tv_sec = ts.tv_sec;
 
@@ -128,21 +128,23 @@ NM_GENERATOR_(kfmon) {
     }
 
     // And now we can start populating an array of nm_menu_item_t :)
-    *sz_out = list.count;
     nm_menu_item_t **items = calloc(list.count, sizeof(nm_menu_item_t*));
+    if (!items) {
+        kfmon_teardown_list(&list);
+        NM_ERR_RET(NULL, "could not allocate memory for the items");
+    }
 
     // Walk the list to populate the items array
     size_t i = 0;
     for (kfmon_watch_node_t *node = list.head; node != NULL; node = node->next) {
-        items[i] = calloc(1, sizeof(nm_menu_item_t));
-        items[i]->action = calloc(1, sizeof(nm_menu_action_t));
-        items[i]->lbl = strdup(node->watch.label);
-        items[i]->action->act = NM_ACTION(kfmon);
-        items[i]->action->arg = strdup(node->watch.filename);
-        items[i]->action->on_failure = true;
-        items[i]->action->on_success = true;
+        if (!(items[i] = nm_menu_item_new(node->watch.label, NM_ACTION(kfmon), node->watch.filename))) {
+            nm_menu_items_free(items, i);
+            kfmon_teardown_list(&list);
+            NM_ERR_RET(NULL, "could not allocate memory for the items");
+        }
         i++;
     }
+    *sz_out = i;
 
     // Destroy the list now that we've dumped it into an array of nm_menu_item_t
     kfmon_teardown_list(&list);

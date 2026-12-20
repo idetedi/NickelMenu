@@ -34,6 +34,7 @@ NM_ACTION_(skip) {
     NM_CHECK(NULL, *arg && !*tmp && n != 0 && n >= -1 && n < INT_MAX, "invalid count '%s': must be a nonzero integer or -1", arg);
 
     nm_action_result_t *res = calloc(1, sizeof(nm_action_result_t));
+    NM_CHECK(NULL, res, "could not allocate memory for the action result");
     res->type = NM_ACTION_RESULT_TYPE_SKIP;
     res->skip = (int)(n);
     return res;
